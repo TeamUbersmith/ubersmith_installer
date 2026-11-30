@@ -625,6 +625,49 @@
     - ansible_os_family != "Darwin"
     - ansible_os_family != "Windows"
 
+# Cloud only: persist APP_KEY like the other per-install secrets instead of
+# regenerating it (and invalidating sessions/cookies) on every render.
+- name: Check for existing Laravel APP_KEY
+  ansible.builtin.stat:
+    path: "{{ ubersmith_home }}/.laravel_app_key"
+  register: laravel_app_key_file
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - upgrade
+
+- name: Generate Laravel APP_KEY
+  ansible.builtin.command: openssl rand -base64 32
+  register: laravel_app_key_output
+  no_log: true
+  when:
+    - ubersmith_major_version == "cloud"
+    - not laravel_app_key_file.stat.exists
+  changed_when: true
+  tags:
+    - upgrade
+
+- name: Persist Laravel APP_KEY
+  ansible.builtin.copy:
+    content: "{{ laravel_app_key_output.stdout | trim }}"
+    dest: "{{ ubersmith_home }}/.laravel_app_key"
+    owner: "{{ ansible_user_id }}"
+    group: "{{ ansible_user_gid }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - ubersmith_major_version == "cloud"
+    - not laravel_app_key_file.stat.exists
+  tags:
+    - upgrade
+
+- name: Read Laravel APP_KEY
+  ansible.builtin.set_fact:
+    laravel_app_key: "{{ laravel_app_key_output.stdout | trim if not laravel_app_key_file.stat.exists else lookup('file', ubersmith_home + '/.laravel_app_key') }}"
+  no_log: true
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - upgrade
+
 # Cloud only: the new UI (BFF) authenticates to the API with a service account
 # token, created once via artisan and never rotated by the installer (rotating
 # invalidates the old token and breaks the UI until the new value is deployed).
@@ -725,6 +768,19 @@
     replace: "/usr/local/apache2/conf/sites-enabled"
     regexp: "/etc/apache2/sites-enabled"
     backup: true
+  tags:
+    - upgrade_only
+    - update_compose_override_template
+
+# For existing cloud installs, since upgrades don't re-render the override file.
+- name: Add LARAVEL_APP_KEY to docker compose override file
+  ansible.builtin.lineinfile:
+    path: "{{ ubersmith_home }}/docker-compose.override.yml"
+    regexp: '^\s*LARAVEL_APP_KEY:'
+    insertbefore: '^\s*#\s*DATABASE_HOST: "db"$'
+    line: "      LARAVEL_APP_KEY: \"base64:{{ laravel_app_key }}\""
+    backup: true
+  when: ubersmith_major_version == "cloud"
   tags:
     - upgrade_only
     - update_compose_override_template
@@ -1077,21 +1133,19 @@
   tags:
     - upgrade
 
-# Only needed the first time the token is generated: earlier renders of
-# docker-compose.yml happened before it existed, so re-render now that
-# bff_service_account_token is set and recreate ubersmith-new-ui with it.
-- name: Update docker compose file with BFF service account token
-  ansible.builtin.template:
-    src: docker-compose.yml.j2
-    dest: "{{ ubersmith_home }}/docker-compose.yml"
-    owner: "{{ ansible_user_id }}"
-    group: "{{ ansible_user_gid }}"
-    mode: "0600"
-  vars:
-    container_domain: "{{ main_virtual_host }}"
+# Site specific like the mysql passwords, so it belongs in the override file.
+# Covers both the first-ever install and upgrading a host that predates this.
+- name: Add ubersmith-new-ui INTERNAL_API_TOKEN to docker compose override file
+  ansible.builtin.lineinfile:
+    path: "{{ ubersmith_home }}/docker-compose.override.yml"
+    regexp: '^\s*ubersmith-new-ui:'
+    insertafter: '^      - "8081"$'
+    line: '  ubersmith-new-ui: {environment: {INTERNAL_API_TOKEN: "{{ bff_service_account_token }}"}}'
+    backup: true
   when:
     - ubersmith_major_version == "cloud"
-    - not bff_token_file.stat.exists
+    - bff_service_account_token is defined
+    - bff_service_account_token
   tags:
     - upgrade
 
@@ -1102,7 +1156,8 @@
   changed_when: true
   when:
     - ubersmith_major_version == "cloud"
-    - not bff_token_file.stat.exists
+    - bff_service_account_token is defined
+    - bff_service_account_token
   tags:
     - upgrade
 
