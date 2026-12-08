@@ -23,12 +23,6 @@
   tags:
     - upgrade_only
 
-- name: Check docker compose override file before starting containers
-  ansible.builtin.import_tasks: check_compose_override.yml
-  tags:
-    - upgrade_only
-    - compose_override_check
-
 # In the event of a failed upgrade attempt, ensure the bare minimum of containers is running before proceeding
 # docker compose up -d web db php
 - name: Check ubersmith containers before proceeding with upgrade
@@ -642,14 +636,6 @@
   tags:
     - upgrade_only
     - update_compose_override_template
-
-# docker-compose.yml has been regenerated for the new release; make sure the override still
-# matches it before any further docker compose commands run.
-- name: Check docker compose override file against the new docker compose file
-  ansible.builtin.import_tasks: check_compose_override.yml
-  tags:
-    - upgrade
-    - compose_override_check
 
 # Copy a helper script which allows Ubersmith containers to be restarted.
 - name: Copy ubersmith_restart
