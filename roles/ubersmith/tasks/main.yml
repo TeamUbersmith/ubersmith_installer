@@ -1,4 +1,28 @@
 ---
+# redis-commander was removed from docker-compose.yml in installer v4.7.9. Existing installs still
+# have its block in docker-compose.override.yml, which makes Compose reject the whole project
+# (UB-1969). This runs before the first docker compose command so a rerun after a failed upgrade,
+# when docker-compose.yml has already been updated, can also recover.
+- name: Remove redis-commander from docker-compose.override.yml if present
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/docker-compose.override.yml"
+    regexp: '^( +)redis-commander:[ \t]*(?:#.*)?\n(?:\1[ \t]+.*(?:\n|\Z)|[ \t]*\n(?=\1[ \t]))*'
+    replace: ""
+    backup: true
+  tags:
+    - upgrade_only
+    - update_compose_override_template
+
+- name: Remove orphaned redis-commander container if present
+  community.docker.docker_container:
+    name: "{{ item }}"
+    state: absent
+  with_items:
+    - ubersmith-redis-commander-1
+    - ubersmith_redis-commander_1
+  tags:
+    - upgrade_only
+
 # In the event of a failed upgrade attempt, ensure the bare minimum of containers is running before proceeding
 # docker compose up -d web db php
 - name: Check ubersmith containers before proceeding with upgrade
