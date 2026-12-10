@@ -354,6 +354,32 @@
     - upgrade_only
     - mcp_vhost_patch
 
+# UB-1903: the new UI is now served at /app via Traefik path routing instead of a
+# separate port, so the bare /app (no trailing slash) must also 404 out of classic,
+# and classic needs to know the proxy terminated TLS (Duo/SAML/OAuth2 redirects).
+- name: Fix bare /app 404 in existing vhost
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/conf/httpd/sites-enabled/{{ item }}.conf"
+    regexp: '^(    RedirectMatch 404 )\^/app/\.\*\$$'
+    replace: '\1^/app(/|$)'
+  with_items: "{{ virtual_hosts }}"
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - upgrade_only
+    - app_proxy_vhost_patch
+
+- name: Add X-Forwarded-Proto HTTPS passthrough to existing vhost
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/conf/httpd/sites-enabled/{{ item }}.conf"
+    regexp: '(  SetEnvIf Authorization "\(\.\*\)" HTTP_AUTHORIZATION=\$1\n)(?!  # TLS ends at the proxy)'
+    replace: '\1  # TLS ends at the proxy (Traefik): tell PHP the request was https\n  SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on\n'
+    backup: true
+  with_items: "{{ virtual_hosts }}"
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - upgrade_only
+    - app_proxy_vhost_patch
+
 # The Percona Server configuration file is created on the local filesystem to facilitate
 # editing without having to enter the container. A restart of the 'db' container is
 # required if this file is modified.

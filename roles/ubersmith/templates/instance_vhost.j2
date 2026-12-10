@@ -10,6 +10,10 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
   IncludeOptional {{ ubersmith_root }}/conf/httpd/*.{{ item }}.conf
   SetEnvIf Request_URI "^/(images|css|js|locale|admin/minidash.php)" dontlog
   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+{% if ubersmith_major_version == "cloud" %}
+  # TLS ends at the proxy (Traefik): tell PHP the request was https
+  SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+{% endif %}
   LogFormat "%h %l %{UberUser}n %{UberElapsed}n %{UberSessionWait}n %{UberSessionLock}n %{UberQueryTime}n %{UberQueryTime2}n %t \"%r\" %>s %b \"X-Ubersmith-Api-Token: %{X-Ubersmith-Api-Token}o\"" ubersmith
   ErrorLog /dev/stderr
   CustomLog /dev/stdout ubersmith env=!dontlog
@@ -40,7 +44,7 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
 {% endif %}
 
   <IfModule mod_rewrite.c>
-    RedirectMatch 404 ^/app/.*$
+    RedirectMatch 404 ^/app(/|$)
     RewriteEngine On
 
 {% if ubersmith_major_version == "cloud" %}
@@ -89,6 +93,10 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
   IncludeOptional {{ ubersmith_root }}/conf/httpd/*.{{ item }}.ssl.conf
   SetEnvIf Request_URI "^/(images|css|js|locale|admin/minidash.php)" dontlog
   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+{% if ubersmith_major_version == "cloud" %}
+  # TLS ends at the proxy (Traefik): tell PHP the request was https
+  SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+{% endif %}
   LogFormat "%h %l %{UberUser}n %{UberElapsed}n %{UberSessionWait}n %{UberSessionLock}n %{UberQueryTime}n %{UberQueryTime2}n %t \"%r\" %>s %b \"X-Ubersmith-Api-Token: %{X-Ubersmith-Api-Token}o\"" ubersmith
   ErrorLog /dev/stderr
   CustomLog /dev/stdout ubersmith env=!dontlog
@@ -161,7 +169,7 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
     RewriteRule ^(.*)$ fcgi://php:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
 {% endif %}
 
-    RedirectMatch 404 ^/app/.*$
+    RedirectMatch 404 ^/app(/|$)
 
     RewriteCond %{REQUEST_URI} \.js\.php$
     RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI} !-f
