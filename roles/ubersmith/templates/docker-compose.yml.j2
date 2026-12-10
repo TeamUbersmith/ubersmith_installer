@@ -16,7 +16,7 @@ services:
         tag: ubersmith/solr
 {% endif %}
   db:
-    image: {{ registry }}/ps{{ ubersmith_release[ubersmith_major_version].mysql_version }}:{{ ubersmith_version }}-{{ containers_release_version }}
+    image: {{ registry }}/ps{{ ubersmith_release[ubersmith_config_version].mysql_version }}:{{ ubersmith_version }}-{{ containers_release_version }}
     hostname: database.{{ container_domain }}
     restart: unless-stopped
     ports:
@@ -37,7 +37,11 @@ services:
         tag: ubersmith/db
 {% endif %}
   web:
-    image: {{ registry }}/{{ ubersmith_release[ubersmith_major_version].containers.web_container_repo }}:{{ ubersmith_version }}-{{ containers_release_version }}
+{% if ubersmith_major_version == "cloud" %}
+    image: ghcr.io/teamubersmith/ubersmith:UB-1883
+{% else %}
+    image: {{ registry }}/{{ ubersmith_release[ubersmith_config_version].containers.web_container_repo }}:{{ ubersmith_version }}-{{ containers_release_version }}
+{% endif %}
     hostname: {{ container_domain }}
     restart: unless-stopped
     environment:
@@ -48,7 +52,11 @@ services:
       LOCK_BACKEND: redis
       LOCK_SERVERS: "ubersmith-redis-1:6379:1,ubersmith-redis-2:6379:1,ubersmith-redis-3:6379:1"
       MAINTENANCE: "${MAINTENANCE}"
+{% if ubersmith_major_version == "cloud" %}
+      HTTPS_FORCE: 0
+{% else %}
       HTTPS_FORCE: 1
+{% endif %}
       REASON_LOG: 0
       STORAGE_BACKEND: redis
       REDIS_HOST: tcp://ubersmith-redis-data-1:6379?database=2
@@ -59,6 +67,14 @@ services:
       APPLIANCE_TIMEOUT: 30
       ALIPAY_ENABLE: 1
       OPENSSL_CIPHERS: {{ mozilla_ciphers.configurations.intermediate.ciphers.openssl | join(':') }}
+{% if ubersmith_major_version == "cloud" %}
+      LARAVEL_APP_ENV: "production"
+      LARAVEL_APP_DEBUG: "false"
+      LARAVEL_REDIS_HOST: "ubersmith-redis-data-1"
+      LARAVEL_REDIS_PORT: "6379"
+      SETUP_DISABLE: 1
+      NEW_UI_ENABLED: 1
+{% endif %}
     volumes:
       - "logs:/var/www/ubersmith_root/logs"
       - "webroot:/var/www/ubersmith_root"
@@ -72,7 +88,7 @@ services:
         tag: ubersmith/web
 {% endif %}
   php:
-    image: {{ registry }}/php{{ ubersmith_release[ubersmith_major_version].php_version }}:{{ ubersmith_version }}-{{ containers_release_version }}
+    image: {{ registry }}/php{{ ubersmith_release[ubersmith_config_version].php_version }}:{{ ubersmith_version }}-{{ containers_release_version }}
     hostname: {{ container_domain }}
     restart: unless-stopped
     volumes:
@@ -169,7 +185,7 @@ services:
       - redis:/data:ro
       - "{{ ubersmith_home }}/backup:/backup"
   backup:
-    image: {{ registry }}/xtrabackup{{ ubersmith_release[ubersmith_major_version].backup_version }}:{{ ubersmith_version }}-{{ containers_release_version }}
+    image: {{ registry }}/xtrabackup{{ ubersmith_release[ubersmith_config_version].backup_version }}:{{ ubersmith_version }}-{{ containers_release_version }}
     hostname: backups.{{ container_domain }}
     # entrypoint: /mysqldump.sh
     environment:
@@ -200,7 +216,7 @@ services:
        - "{{ ubersmith_home }}/conf/ssl/{{ container_domain }}.pem:/etc/nginx/ssl/server.crt"
        - "{{ ubersmith_home }}/conf/ssl/{{ container_domain }}.key:/etc/nginx/ssl/server.key"
   haproxy:
-    image: haproxy:{{ ubersmith_release[ubersmith_major_version].containers.haproxy_version }}
+    image: haproxy:{{ ubersmith_release[ubersmith_config_version].containers.haproxy_version }}
     volumes:
        - "{{ ubersmith_home }}/conf/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"
     ports:
@@ -263,6 +279,60 @@ services:
       driver: journald
       options:
         tag: ubersmith/clamav
+{% if ubersmith_major_version == "cloud" %}
+  traefik:
+    image: traefik:v3.7
+    command:
+      # Routing is fixed by the installer's own templates, not discovered from
+      # container labels, so Traefik never needs the Docker socket.
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      # DNS-01 challenge (kept for reference; requires NS1_API_KEY below)
+      # - --certificatesresolvers.letsencrypt.acme.dnschallenge=true
+      # - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider=ns1
+      # HTTP-01 challenge
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge=true
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --certificatesresolvers.letsencrypt.acme.email=operations@ubersmith.com
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --accesslog=true
+      - --accesslog.format=json
+    # environment:
+    #   - NS1_API_KEY=${NS1_API_KEY}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "{{ ubersmith_home }}/conf/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro"
+      - traefik-certs:/letsencrypt
+    restart: unless-stopped
+
+  ubersmith-new-ui:
+    image: ghcr.io/teamubersmith/ubersmith-new-ui:UB-1883
+    environment:
+      ORIGIN: https://{{ container_domain }}
+      PROTOCOL_HEADER: x-forwarded-proto
+      HOST_HEADER: x-forwarded-host
+      ADDRESS_HEADER: x-forwarded-for
+      API_BASE_URL: http://web/api/v3
+      LIVE_DOMAINS: customers,invoices,subscriptions,contacts,settings,conversations
+      AI_MCP_URL: http://web/mcp
+    # The image's own HEALTHCHECK still probes bare /, which 404s once
+    # BASE_PATH=/app is baked in.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/app/favicon.svg"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      - web
+    restart: unless-stopped
+{% endif %}
 volumes:
   clamav_signatures: {}
   database: {}
@@ -272,3 +342,6 @@ volumes:
   search: {}
   webroot: {}
   pmm-data: {}
+{% if ubersmith_major_version == "cloud" %}
+  traefik-certs: {}
+{% endif %}
