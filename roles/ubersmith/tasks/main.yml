@@ -118,6 +118,7 @@
     - { var: "virtual_host", val: "{{ virtual_host }}" }
     - { var: "admin_email", val: "{{ admin_email }}" }
     - { var: "enable_ipv6", val: "{{ enable_ipv6 }}" }
+    - { var: "ubersmith_major_version", val: "{{ ubersmith_major_version }}" }
   tags:
     - new_brand
 
