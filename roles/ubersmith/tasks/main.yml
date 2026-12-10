@@ -717,6 +717,34 @@
   tags:
     - upgrade
 
+# UB-1903: Traefik's routing is fixed by the installer, not discovered from
+# container labels, so it runs on the static file provider instead of the
+# Docker provider (no docker.sock mount needed).
+- name: Create traefik configuration directory
+  ansible.builtin.file:
+    path: "{{ ubersmith_home }}/conf/traefik"
+    state: directory
+    owner: "{{ ansible_user_id }}"
+    group: "{{ ansible_user_gid }}"
+    mode: "0775"
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - httpd_config
+    - upgrade
+
+- name: Create traefik dynamic configuration file
+  ansible.builtin.template:
+    src: traefik_dynamic.yml.j2
+    dest: "{{ ubersmith_home }}/conf/traefik/dynamic.yml"
+    owner: "{{ ansible_user_id }}"
+    group: "{{ ansible_user_gid }}"
+    mode: "0644"
+    backup: true
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - compose_template
+    - upgrade
+
 # Create the main Docker Compose file, which defines Ubersmith services as containers
 # and includes their configurations. This file may change with every release.
 - name: Create docker compose file

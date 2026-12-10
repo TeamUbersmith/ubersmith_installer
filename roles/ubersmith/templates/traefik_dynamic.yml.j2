@@ -1,0 +1,29 @@
+http:
+  routers:
+    ubersmith-classic:
+      rule: "PathPrefix(`/`)"
+      priority: 1
+      entryPoints:
+        - web
+        - websecure
+      service: ubersmith-classic
+      tls:
+        certResolver: letsencrypt
+    ubersmith-new-ui:
+      rule: "PathRegexp(`^/app(/|$)`)"
+      priority: 100
+      entryPoints:
+        - web
+        - websecure
+      service: ubersmith-new-ui
+      tls:
+        certResolver: letsencrypt
+  services:
+    ubersmith-classic:
+      loadBalancer:
+        servers:
+          - url: "http://web:80"
+    ubersmith-new-ui:
+      loadBalancer:
+        servers:
+          - url: "http://ubersmith-new-ui:3000"

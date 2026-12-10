@@ -44,18 +44,6 @@ services:
 {% endif %}
     hostname: {{ container_domain }}
     restart: unless-stopped
-{% if ubersmith_major_version == "cloud" %}
-    labels:
-      - traefik.enable=true
-      # Catch-all: everything the new UI's /app router doesn't claim, including /api/v3
-      # (classic's own vhost rewrite rules split that internally).
-      - traefik.http.routers.ubersmith-classic.rule=PathPrefix(`/`)
-      - traefik.http.routers.ubersmith-classic.priority=1
-      - traefik.http.routers.ubersmith-classic.entrypoints=web,websecure
-      - traefik.http.routers.ubersmith-classic.tls.certresolver=letsencrypt
-      - traefik.http.routers.ubersmith-classic.service=ubersmith-classic
-      - traefik.http.services.ubersmith-classic.loadbalancer.server.port=80
-{% endif %}
     environment:
       MYSQL_USER: ubersmith
       MYSQL_DATABASE: ubersmith
@@ -301,8 +289,10 @@ services:
   traefik:
     image: traefik:v3.7
     command:
-      - --providers.docker=true
-      - --providers.docker.exposedbydefault=false
+      # Routing is fixed by the installer's own templates, not discovered from
+      # container labels, so Traefik never needs the Docker socket.
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=true
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
@@ -323,7 +313,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - "{{ ubersmith_home }}/conf/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro"
       - traefik-certs:/letsencrypt
     restart: unless-stopped
 
@@ -337,15 +327,16 @@ services:
       API_BASE_URL: http://web/api/v3
       LIVE_DOMAINS: customers,invoices,subscriptions,contacts,settings,conversations
       AI_MCP_URL: http://web/mcp
+    # The image's own HEALTHCHECK still probes bare /, which 404s once
+    # BASE_PATH=/app is baked in.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/app/favicon.svg"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     depends_on:
       - web
-    labels:
-      - traefik.enable=true
-      - traefik.http.routers.ubersmith-new-ui.rule=PathRegexp(`^/app(/|$)`)
-      - traefik.http.routers.ubersmith-new-ui.priority=100
-      - traefik.http.routers.ubersmith-new-ui.entrypoints=web,websecure
-      - traefik.http.routers.ubersmith-new-ui.tls.certresolver=letsencrypt
-      - traefik.http.services.ubersmith-new-ui.loadbalancer.server.port=3000
     restart: unless-stopped
 {% endif %}
 volumes:
