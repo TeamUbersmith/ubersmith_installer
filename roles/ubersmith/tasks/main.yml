@@ -1251,6 +1251,7 @@
     - { var: "ubersmith_installed_version", val: "{{ ubersmith_version }}" }
     - { var: "lets_encrypt_certificate", val: "{{ lets_encrypt_certificate }}" }
     - { var: "enable_ipv6", val: "{{ enable_ipv6 }}" }
+    - { var: "ubersmith_major_version", val: "{{ ubersmith_major_version }}" }
   tags:
     - upgrade
 
