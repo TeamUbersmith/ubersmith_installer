@@ -9,6 +9,13 @@ http:
       service: ubersmith-classic
       tls:
         certResolver: letsencrypt
+        # Neither router rule below has a Host()/HostSNI() matcher (routing
+        # is purely path-based on whatever hostname arrives), so Traefik has
+        # no domain to extract for automatic ACME requests. Without this,
+        # it silently never issues a real certificate and only ever serves
+        # its own self-signed "TRAEFIK DEFAULT CERT" fallback.
+        domains:
+          - main: "{{ main_virtual_host }}"
     ubersmith-new-ui:
       rule: "PathRegexp(`^/app(/|$)`)"
       priority: 100
