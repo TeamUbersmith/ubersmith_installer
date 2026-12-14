@@ -11,6 +11,12 @@ access.format = "[%n] %{REMOTE_ADDR}e - %u %t \"%m %r%Q%q\" %s %f %{mili}d %{kil
 catch_workers_output = yes
 security.limit_extensions = .php .ico
 
+; FPM's default clears the environment for every worker, unlike CLI -- so a
+; docker-compose `environment:` var (e.g. APP_TIMEZONE, which Laravel's .env
+; ships blank) silently never reaches a real web request, even though it
+; works fine for a one-off `artisan` command run via the CLI SAPI.
+clear_env = no
+
 pm.max_children = {{ php_www_pool_max_children }}
 pm.start_servers = 5
 pm.min_spare_servers = 5
@@ -56,6 +62,9 @@ access.log    = /dev/stderr
 access.format = "[%n] %{REMOTE_ADDR}e - %u %t \"%m %r%Q%q\" %s %f %{mili}d %{kilo}M %C%%"
 catch_workers_output = yes
 security.limit_extensions = .php .ico
+
+; See the matching note in [www] above.
+clear_env = no
 
 pm = ondemand
 pm.max_children = {{ php_mcp_tools_pool_max_children }}

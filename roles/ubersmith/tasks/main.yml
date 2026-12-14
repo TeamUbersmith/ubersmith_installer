@@ -424,6 +424,71 @@
     - upgrade_only
     - app_proxy_vhost_patch
 
+# new-ui's calls to web are plain HTTP (port 80) container-to-container
+# traffic, so they land in the :80 VirtualHost, not :443. On a host whose
+# vhost predates UB-1818/UB-1903 (this file is only ever fully regenerated
+# on a fresh install, never on upgrade, to protect site-specific
+# customizations), :80 never got ANY of the cloud-mode additions at all --
+# not the mcp-tools (9001) fcgi proxy, not the docs alias, not the API
+# v3/MCP routing itself. Without the routing, /api/v3/* and /mcp requests
+# arriving on :80 fall all the way through to classic's catch-all index.php
+# rule instead of reaching Laravel -- the request "succeeds" (200) but
+# against the wrong application, with no XSRF-TOKEN cookie in the response
+# ("The sign-in service did not issue a CSRF token."). Self-limiting: this
+# exact two-line adjacency (RewriteEngine On immediately followed by the
+# .js.php condition, with nothing in between) only exists in a block that
+# doesn't have any of this yet.
+- name: Add mcp-tools fcgi proxy, API v3/MCP routing, and docs alias to existing vhost's :80 block
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/conf/httpd/sites-enabled/{{ item }}.conf"
+    regexp: '(  <IfModule mod_rewrite\.c>\n    RedirectMatch 404 \^/app\(/\|\$\)\n    RewriteEngine On\n)[ \t]*\n(    RewriteCond %\{REQUEST_URI\} \\\.js\\\.php\$)'
+    replace: |-
+      <IfModule mod_proxy_fcgi.c>
+          <Proxy fcgi://{{ fcgi_host }}:9000>
+              ProxySet timeout=300
+          </Proxy>
+          <Proxy fcgi://{{ fcgi_host }}:9001>
+              ProxySet timeout=300
+          </Proxy>
+      </IfModule>
+
+      # Static Scribe docs
+        Alias /api/v3/docs /var/www/ubersmith_root/app/laravel/public/docs
+        <Directory /var/www/ubersmith_root/app/laravel/public/docs>
+            DirectoryIndex index.html
+            Require all granted
+        </Directory>
+
+      \1
+          # MCP tool calls: API v3 requests sent by the MCP server, in the mcp-tools pool
+          RewriteCond %{HTTP:X-Ubersmith-Mcp} !^$
+          RewriteCond %{REQUEST_URI} ^/api/v3/
+          RewriteRule ^(.*)$ fcgi://{{ fcgi_host }}:9001${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+          # Anything else carrying the MCP header is not a tool call
+          RewriteCond %{HTTP:X-Ubersmith-Mcp} !^$
+          RewriteRule ^ - [R=404,L]
+
+          # MCP server (Laravel): the request that waits on its tool calls, in the default pool
+          RewriteRule ^/mcp/?$ fcgi://{{ fcgi_host }}:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+          # Skip static docs
+          RewriteRule ^/api/v3/docs(/.*)?$ - [L]
+
+          # Route /api/v3 to Laravel
+          RewriteCond %{REQUEST_URI} ^/api/v3
+          RewriteRule ^(.*)$ fcgi://{{ fcgi_host }}:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+      \2
+    backup: true
+  with_items: "{{ virtual_hosts }}"
+  when:
+    - ubersmith_major_version == "cloud"
+    - item == main_virtual_host
+  tags:
+    - upgrade_only
+    - app_proxy_vhost_patch
+
 # The Percona Server configuration file is created on the local filesystem to facilitate
 # editing without having to enter the container. A restart of the 'db' container is
 # required if this file is modified.
