@@ -1,4 +1,28 @@
 ---
+# redis-commander was removed from docker-compose.yml in installer v4.7.9. Existing installs still
+# have its block in docker-compose.override.yml, which makes Compose reject the whole project
+# (UB-1969). This runs before the first docker compose command so a rerun after a failed upgrade,
+# when docker-compose.yml has already been updated, can also recover.
+- name: Remove redis-commander from docker-compose.override.yml if present
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/docker-compose.override.yml"
+    regexp: '^( +)redis-commander:[ \t]*(?:#.*)?\n(?:\1[ \t]+.*(?:\n|\Z)|[ \t]*\n(?=\1[ \t]))*'
+    replace: ""
+    backup: true
+  tags:
+    - upgrade_only
+    - update_compose_override_template
+
+- name: Remove orphaned redis-commander container if present
+  community.docker.docker_container:
+    name: "{{ item }}"
+    state: absent
+  with_items:
+    - ubersmith-redis-commander-1
+    - ubersmith_redis-commander_1
+  tags:
+    - upgrade_only
+
 # In the event of a failed upgrade attempt, ensure the bare minimum of containers is running before proceeding
 # docker compose up -d web db php
 - name: Check ubersmith containers before proceeding with upgrade
@@ -24,10 +48,10 @@
     - "{{ registry }}/mail:{{ ubersmith_version }}-{{ containers_release_version }}"
     - "{{ registry }}/xinetd:{{ ubersmith_version }}-{{ containers_release_version }}"
     - "{{ registry }}/redis7:{{ ubersmith_version }}-{{ containers_release_version }}"
-    - "busybox:latest"
+    - "busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
     - "{{ registry }}/rsyslog:{{ ubersmith_version }}-{{ containers_release_version }}"
     - "ghcr.io/teamubersmith/certbot:{{ certbot_version }}"
-    - "falcosecurity/falco-no-driver:latest"
+    - "falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"
     - "clamav/clamav:1.4_base"
   tags:
     - upgrade
@@ -1003,7 +1027,7 @@
 - name: Make sure UID/GID 1001 owns the database files
   community.docker.docker_container:
     name: busybox
-    image: "busybox"
+    image: "busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
     container_default_behavior: compatibility
     command: "chown -R 1001:1001 /mysql"
     user: root
@@ -1220,7 +1244,7 @@
 - name: Make a backup of the mysql keyring
   community.docker.docker_container:
     name: busybox
-    image: "busybox"
+    image: "busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
     container_default_behavior: compatibility
     command: "tar cvf /backup/component_keyring_file.{{ ansible_date_time.epoch }}.tar /keyring; chmod 0600 /backup/*.tar"
     user: root
@@ -1231,6 +1255,8 @@
     volumes:
       - "ubersmith_database_keyring:/keyring"
       - "{{ ubersmith_home }}/backup:/backup"
+  when:
+    - (backup_mysql_keyring | default('no') | trim | lower) in ['y', 'yes']
   tags:
     - upgrade
     - mysql_config
