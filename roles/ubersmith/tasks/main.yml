@@ -1218,7 +1218,7 @@
   ansible.builtin.lineinfile:
     path: "{{ ubersmith_home }}/docker-compose.override.yml"
     regexp: '^\s*ubersmith-new-ui:'
-    insertafter: '^      - "8081"$'
+    insertafter: '^services:$'
     line: '  ubersmith-new-ui: {environment: {INTERNAL_API_TOKEN: "{{ bff_service_account_token }}"}}'
     backup: true
   when:
