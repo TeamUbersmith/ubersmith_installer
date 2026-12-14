@@ -7,6 +7,13 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
   DocumentRoot {{ ubersmith_root }}/app/www
   ServerName {{ item }}
   ServerAlias www.{{ item }}
+{% if ubersmith_major_version == "cloud" and item == main_virtual_host %}
+  # new-ui's server-side calls hit this container by its compose service name
+  # (API_BASE_URL/AI_MCP_URL are both http://web/...), which arrives here as
+  # Host: web -- with no alias for that, Apache can't match this vhost and
+  # falls through to a bare 503 for every one of those internal calls.
+  ServerAlias web
+{% endif %}
   IncludeOptional {{ ubersmith_root }}/conf/httpd/*.{{ item }}.conf
   SetEnvIf Request_URI "^/(images|css|js|locale|admin/minidash.php)" dontlog
   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
@@ -90,6 +97,10 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
   DocumentRoot {{ ubersmith_root }}/app/www
   ServerName {{ item }}
   ServerAlias www.{{ item }}
+{% if ubersmith_major_version == "cloud" and item == main_virtual_host %}
+  # See the matching note in the :80 block above.
+  ServerAlias web
+{% endif %}
   IncludeOptional {{ ubersmith_root }}/conf/httpd/*.{{ item }}.ssl.conf
   SetEnvIf Request_URI "^/(images|css|js|locale|admin/minidash.php)" dontlog
   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1

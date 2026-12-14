@@ -405,6 +405,25 @@
     - upgrade_only
     - app_proxy_vhost_patch
 
+# new-ui's server-side calls hit this container by its compose service name
+# (API_BASE_URL/AI_MCP_URL are both http://web/...), which arrives here as
+# Host: web. With no alias for that, Apache can't match the vhost and falls
+# through to a bare 503 for every one of those internal calls -- including
+# every sign-in attempt, since apiLogin's csrf-cookie call goes through it.
+- name: Add web service-name alias to existing vhost (for new-ui's internal calls)
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/conf/httpd/sites-enabled/{{ item }}.conf"
+    regexp: '^(  ServerAlias www\.{{ item | regex_escape }})$(?!\n  ServerAlias web)'
+    replace: '\1\n  ServerAlias web'
+    backup: true
+  with_items: "{{ virtual_hosts }}"
+  when:
+    - ubersmith_major_version == "cloud"
+    - item == main_virtual_host
+  tags:
+    - upgrade_only
+    - app_proxy_vhost_patch
+
 # The Percona Server configuration file is created on the local filesystem to facilitate
 # editing without having to enter the container. A restart of the 'db' container is
 # required if this file is modified.
