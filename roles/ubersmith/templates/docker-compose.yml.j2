@@ -338,7 +338,10 @@ services:
     # The image's own HEALTHCHECK still probes bare /, which 404s once
     # BASE_PATH=/app is baked in.
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/app/favicon.svg"]
+      # -Y off: BusyBox wget doesn't reliably honor NO_PROXY, so a stale host
+      # proxy config (see the NO_PROXY note above) makes this loopback check
+      # fail through the proxy instead of hitting the container directly.
+      test: ["CMD", "wget", "-Y", "off", "--spider", "-q", "http://127.0.0.1:3000/app/favicon.svg"]
       interval: 30s
       timeout: 5s
       start_period: 10s
