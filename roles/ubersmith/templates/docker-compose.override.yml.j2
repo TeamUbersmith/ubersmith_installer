@@ -24,6 +24,10 @@ services:
     #   limits:
     #     cpus: '0.50'
     #     memory: 512M
+{% if ansible_os_family != 'Darwin' %}
+    environment:
+      TIMEZONE: {{ timezone_file.stat.lnk_source | replace ("/usr/share/zoneinfo/", "") | replace("Etc/", "") | replace("UCT", "UTC") }}
+{% endif %}
     volumes:
       - "{{ ubersmith_home }}/app/custom:/var/www/ubersmith_root/app/custom"
       - "{{ ubersmith_home }}/app/patches:/var/www/ubersmith_root/app/patches"
