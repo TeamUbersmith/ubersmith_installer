@@ -27,6 +27,11 @@ services:
 {% if ansible_os_family != 'Darwin' %}
     environment:
       TIMEZONE: {{ timezone_file.stat.lnk_source | replace ("/usr/share/zoneinfo/", "") | replace("Etc/", "") | replace("UCT", "UTC") }}
+{% if ubersmith_major_version == "cloud" %}
+      # Laravel (API v3/artisan) reads APP_TIMEZONE, not TIMEZONE; .env ships
+      # it blank, and an empty value makes MySQL reject the session time zone.
+      APP_TIMEZONE: {{ timezone_file.stat.lnk_source | replace ("/usr/share/zoneinfo/", "") | replace("Etc/", "") | replace("UCT", "UTC") }}
+{% endif %}
 {% endif %}
     volumes:
       - "{{ ubersmith_home }}/app/custom:/var/www/ubersmith_root/app/custom"
