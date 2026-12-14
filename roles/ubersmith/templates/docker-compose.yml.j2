@@ -301,8 +301,17 @@ services:
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
       - --accesslog=true
       - --accesslog.format=json
-    # environment:
-    #   - NS1_API_KEY=${NS1_API_KEY}
+    environment:
+      # Docker CLI/daemon proxy config (~/.docker/config.json "proxies",
+      # /etc/docker/daemon.json) is injected into every container on hosts
+      # that set one, and its no-proxy list predates these compose service
+      # names. Without this, Traefik's own backend requests to web/
+      # ubersmith-new-ui get routed through that proxy, which can't resolve
+      # internal Docker hostnames and silently returns its own denial page
+      # in place of the real response.
+      NO_PROXY: "web,ubersmith-new-ui,localhost,127.0.0.1"
+      no_proxy: "web,ubersmith-new-ui,localhost,127.0.0.1"
+      # NS1_API_KEY: ${NS1_API_KEY}
     ports:
       - "80:80"
       - "443:443"
@@ -321,6 +330,11 @@ services:
       API_BASE_URL: http://web/api/v3
       LIVE_DOMAINS: customers,invoices,subscriptions,contacts,settings,conversations
       AI_MCP_URL: http://web/mcp
+      # See the matching note on the traefik service: without this, calls to
+      # API_BASE_URL/AI_MCP_URL above get routed through a stale host proxy
+      # config that doesn't know the "web" service name.
+      NO_PROXY: "web,ubersmith-new-ui,localhost,127.0.0.1"
+      no_proxy: "web,ubersmith-new-ui,localhost,127.0.0.1"
     # The image's own HEALTHCHECK still probes bare /, which 404s once
     # BASE_PATH=/app is baked in.
     healthcheck:
