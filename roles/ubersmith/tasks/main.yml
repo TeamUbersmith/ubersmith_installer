@@ -489,6 +489,42 @@
     - upgrade_only
     - app_proxy_vhost_patch
 
+# Traefik terminates TLS on the same host, on the Docker bridge network,
+# and proxies every request to this vhost's :80 block over plain HTTP --
+# regardless of whether the client connected via Traefik's :80 or :443
+# entrypoint (see its dynamic.yml: both route to the same http://web:80
+# backend). Without this, Apache (and the classic app's REMOTE_ADDR) sees
+# Traefik's bridge IP instead of the real client IP for every request.
+# This anchors on the same SetEnvIf the task above guarantees exists, and
+# since that line is present in both the :80 and :443 blocks, this lands
+# in both too -- harmless in :443, which Traefik's traffic never reaches,
+# but keeps both blocks consistent with each other and with a fresh
+# install's instance_vhost.j2.
+- name: Add mod_remoteip (real client IP via Traefik's X-Forwarded-For) to existing vhost
+  ansible.builtin.replace:
+    path: "{{ ubersmith_home }}/conf/httpd/sites-enabled/{{ item }}.conf"
+    regexp: '(  SetEnvIf X-Forwarded-Proto "\^https\$" HTTPS=on\n)(?!  <IfModule !mod_remoteip\.c>)'
+    replace: |
+      \1  <IfModule !mod_remoteip.c>
+        LoadModule remoteip_module modules/mod_remoteip.so
+      </IfModule>
+      <IfModule mod_remoteip.c>
+        RemoteIPHeader X-Forwarded-For
+        # The web container is never published to the host, so trusting
+        # all of RFC1918 here is still sound -- nothing outside the docker
+        # network can reach it to spoof this header, regardless of which
+        # private subnet compose happened to assign on this particular host.
+        RemoteIPTrustedProxy 10.0.0.0/8
+        RemoteIPTrustedProxy 172.16.0.0/12
+        RemoteIPTrustedProxy 192.168.0.0/16
+      </IfModule>
+    backup: true
+  with_items: "{{ virtual_hosts }}"
+  when: ubersmith_major_version == "cloud"
+  tags:
+    - upgrade_only
+    - app_proxy_vhost_patch
+
 # The Percona Server configuration file is created on the local filesystem to facilitate
 # editing without having to enter the container. A restart of the 'db' container is
 # required if this file is modified.

@@ -20,6 +20,24 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
 {% if ubersmith_major_version == "cloud" %}
   # TLS ends at the proxy (Traefik): tell PHP the request was https
   SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+  # Traefik terminates TLS and proxies every request here over plain HTTP
+  # on :80, regardless of whether the client connected via :80 or :443 on
+  # Traefik's side (see its dynamic.yml: both entrypoints route to this
+  # same http://web:80 backend) -- so this is the block that actually
+  # needs to trust Traefik's X-Forwarded-For, not the :443 one below.
+  <IfModule !mod_remoteip.c>
+    LoadModule remoteip_module modules/mod_remoteip.so
+  </IfModule>
+  <IfModule mod_remoteip.c>
+    RemoteIPHeader X-Forwarded-For
+    # The web container is never published to the host, so trusting all of
+    # RFC1918 here is still sound -- nothing outside the docker network can
+    # reach it to spoof this header, regardless of which private subnet
+    # compose happened to assign on this particular host.
+    RemoteIPTrustedProxy 10.0.0.0/8
+    RemoteIPTrustedProxy 172.16.0.0/12
+    RemoteIPTrustedProxy 192.168.0.0/16
+  </IfModule>
 {% endif %}
   LogFormat "%h %l %{UberUser}n %{UberElapsed}n %{UberSessionWait}n %{UberSessionLock}n %{UberQueryTime}n %{UberQueryTime2}n %t \"%r\" %>s %b \"X-Ubersmith-Api-Token: %{X-Ubersmith-Api-Token}o\"" ubersmith
   ErrorLog /dev/stderr
@@ -107,6 +125,21 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
 {% if ubersmith_major_version == "cloud" %}
   # TLS ends at the proxy (Traefik): tell PHP the request was https
   SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+  # Traefik terminates TLS and proxies every request here over plain HTTP
+  # on :80, regardless of whether the client connected via :80 or :443 on
+  # Traefik's side (see its dynamic.yml: both entrypoints route to this
+  # same http://web:80 backend) -- the :80 block above is the one that
+  # actually matters for Traefik's traffic; this is kept here too only
+  # for consistency with that block and a fresh install's parity.
+  <IfModule !mod_remoteip.c>
+    LoadModule remoteip_module modules/mod_remoteip.so
+  </IfModule>
+  <IfModule mod_remoteip.c>
+    RemoteIPHeader X-Forwarded-For
+    RemoteIPTrustedProxy 10.0.0.0/8
+    RemoteIPTrustedProxy 172.16.0.0/12
+    RemoteIPTrustedProxy 192.168.0.0/16
+  </IfModule>
 {% endif %}
   LogFormat "%h %l %{UberUser}n %{UberElapsed}n %{UberSessionWait}n %{UberSessionLock}n %{UberQueryTime}n %{UberQueryTime2}n %t \"%r\" %>s %b \"X-Ubersmith-Api-Token: %{X-Ubersmith-Api-Token}o\"" ubersmith
   ErrorLog /dev/stderr
@@ -256,6 +289,9 @@ Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
 #   RemoteIPHeader X-Forwarded-For
 #   RemoteIPTrustedProxy 10.0.0.0/8
 # </IfModule>
+# (In cloud mode, Traefik is exactly that kind of reverse proxy -- see the
+# mod_remoteip block earlier in this vhost's :80 section, which is the one
+# that actually matters, since that's all Traefik ever proxies to.)
 
 SSLUseStapling On
 SSLStaplingCache "shmcb:logs/ssl_stapling(32768)"
