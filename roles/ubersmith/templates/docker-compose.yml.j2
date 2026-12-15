@@ -349,6 +349,12 @@ services:
     depends_on:
       - web
     restart: unless-stopped
+{% if ansible_os_family != 'Darwin' %}
+    logging:
+      driver: journald
+      options:
+        tag: ubersmith/new-ui
+{% endif %}
 {% endif %}
 volumes:
   clamav_signatures: {}
