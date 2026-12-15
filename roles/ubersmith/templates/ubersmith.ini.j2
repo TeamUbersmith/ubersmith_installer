@@ -8,10 +8,4 @@ max_input_vars = {{ php_max_input_vars }}
 max_execution_time = {{ php_max_execution_time }}
 upload_max_filesize = {{ php_upload_max_filesize }}
 post_max_size = {{ php_post_max_size }}
-
-; The base image ships opcache.validate_timestamps on, a dev-convenience
-; default that stats every included file to auto-detect source changes --
-; pure overhead here, since app code never changes at runtime except via
-; app/custom and app/patches. Disabling it means a change to those two
-; requires a php container restart (or an opcache reset) to take effect.
 opcache.validate_timestamps = 0
