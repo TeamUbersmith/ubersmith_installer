@@ -1,11 +1,44 @@
+{% if ubersmith_major_version == "cloud" %}
+Define LARAVEL_PUBLIC_ROOT /var/www/ubersmith_root/app/laravel/public
+{% endif %}
+
 <VirtualHost *:80>
   ServerAdmin {{ admin_email }}
   DocumentRoot {{ ubersmith_root }}/app/www
   ServerName {{ item }}
   ServerAlias www.{{ item }}
+{% if ubersmith_major_version == "cloud" and item == main_virtual_host %}
+  # new-ui's server-side calls hit this container by its compose service name
+  # (API_BASE_URL/AI_MCP_URL are both http://web/...), which arrives here as
+  # Host: web -- with no alias for that, Apache can't match this vhost and
+  # falls through to a bare 503 for every one of those internal calls.
+  ServerAlias web
+{% endif %}
   IncludeOptional {{ ubersmith_root }}/conf/httpd/*.{{ item }}.conf
   SetEnvIf Request_URI "^/(images|css|js|locale|admin/minidash.php)" dontlog
   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+{% if ubersmith_major_version == "cloud" %}
+  # TLS ends at the proxy (Traefik): tell PHP the request was https
+  SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+  # Traefik terminates TLS and proxies every request here over plain HTTP
+  # on :80, regardless of whether the client connected via :80 or :443 on
+  # Traefik's side (see its dynamic.yml: both entrypoints route to this
+  # same http://web:80 backend) -- so this is the block that actually
+  # needs to trust Traefik's X-Forwarded-For, not the :443 one below.
+  <IfModule !mod_remoteip.c>
+    LoadModule remoteip_module modules/mod_remoteip.so
+  </IfModule>
+  <IfModule mod_remoteip.c>
+    RemoteIPHeader X-Forwarded-For
+    # The web container is never published to the host, so trusting all of
+    # RFC1918 here is still sound -- nothing outside the docker network can
+    # reach it to spoof this header, regardless of which private subnet
+    # compose happened to assign on this particular host.
+    RemoteIPTrustedProxy 10.0.0.0/8
+    RemoteIPTrustedProxy 172.16.0.0/12
+    RemoteIPTrustedProxy 192.168.0.0/16
+  </IfModule>
+{% endif %}
   LogFormat "%h %l %{UberUser}n %{UberElapsed}n %{UberSessionWait}n %{UberSessionLock}n %{UberQueryTime}n %{UberQueryTime2}n %t \"%r\" %>s %b \"X-Ubersmith-Api-Token: %{X-Ubersmith-Api-Token}o\"" ubersmith
   ErrorLog /dev/stderr
   CustomLog /dev/stdout ubersmith env=!dontlog
@@ -15,9 +48,50 @@
 
   SetEnvIf Content-Type "(.*)" HTTP_CONTENT_TYPE=$1
 
+  <IfModule mod_proxy_fcgi.c>
+      <Proxy fcgi://{{ fcgi_host }}:9000>
+          ProxySet timeout=300
+      </Proxy>
+{% if ubersmith_major_version == "cloud" %}
+      <Proxy fcgi://{{ fcgi_host }}:9001>
+          ProxySet timeout=300
+      </Proxy>
+{% endif %}
+  </IfModule>
+
+{% if ubersmith_major_version == "cloud" %}
+  # Static Scribe docs
+  Alias /api/v3/docs /var/www/ubersmith_root/app/laravel/public/docs
+  <Directory /var/www/ubersmith_root/app/laravel/public/docs>
+      DirectoryIndex index.html
+      Require all granted
+  </Directory>
+{% endif %}
+
   <IfModule mod_rewrite.c>
-    RedirectMatch 404 ^/app/.*$
+    RedirectMatch 404 ^/app(/|$)
     RewriteEngine On
+
+{% if ubersmith_major_version == "cloud" %}
+    # MCP tool calls: API v3 requests sent by the MCP server, in the mcp-tools pool
+    RewriteCond %{HTTP:X-Ubersmith-Mcp} !^$
+    RewriteCond %{REQUEST_URI} ^/api/v3/
+    RewriteRule ^(.*)$ fcgi://{{ fcgi_host }}:9001${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+    # Anything else carrying the MCP header is not a tool call
+    RewriteCond %{HTTP:X-Ubersmith-Mcp} !^$
+    RewriteRule ^ - [R=404,L]
+
+    # MCP server (Laravel): the request that waits on its tool calls, in the default pool
+    RewriteRule ^/mcp/?$ fcgi://{{ fcgi_host }}:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+    # Skip static docs
+    RewriteRule ^/api/v3/docs(/.*)?$ - [L]
+
+    # Route /api/v3 to Laravel
+    RewriteCond %{REQUEST_URI} ^/api/v3
+    RewriteRule ^(.*)$ fcgi://{{ fcgi_host }}:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+{% endif %}
 
     RewriteCond %{REQUEST_URI} \.js\.php$
     RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI} !-f
@@ -41,9 +115,32 @@
   DocumentRoot {{ ubersmith_root }}/app/www
   ServerName {{ item }}
   ServerAlias www.{{ item }}
+{% if ubersmith_major_version == "cloud" and item == main_virtual_host %}
+  # See the matching note in the :80 block above.
+  ServerAlias web
+{% endif %}
   IncludeOptional {{ ubersmith_root }}/conf/httpd/*.{{ item }}.ssl.conf
   SetEnvIf Request_URI "^/(images|css|js|locale|admin/minidash.php)" dontlog
   SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+{% if ubersmith_major_version == "cloud" %}
+  # TLS ends at the proxy (Traefik): tell PHP the request was https
+  SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+  # Traefik terminates TLS and proxies every request here over plain HTTP
+  # on :80, regardless of whether the client connected via :80 or :443 on
+  # Traefik's side (see its dynamic.yml: both entrypoints route to this
+  # same http://web:80 backend) -- the :80 block above is the one that
+  # actually matters for Traefik's traffic; this is kept here too only
+  # for consistency with that block and a fresh install's parity.
+  <IfModule !mod_remoteip.c>
+    LoadModule remoteip_module modules/mod_remoteip.so
+  </IfModule>
+  <IfModule mod_remoteip.c>
+    RemoteIPHeader X-Forwarded-For
+    RemoteIPTrustedProxy 10.0.0.0/8
+    RemoteIPTrustedProxy 172.16.0.0/12
+    RemoteIPTrustedProxy 192.168.0.0/16
+  </IfModule>
+{% endif %}
   LogFormat "%h %l %{UberUser}n %{UberElapsed}n %{UberSessionWait}n %{UberSessionLock}n %{UberQueryTime}n %{UberQueryTime2}n %t \"%r\" %>s %b \"X-Ubersmith-Api-Token: %{X-Ubersmith-Api-Token}o\"" ubersmith
   ErrorLog /dev/stderr
   CustomLog /dev/stdout ubersmith env=!dontlog
@@ -76,11 +173,47 @@
       <Proxy fcgi://php:9000>
           ProxySet timeout=300
       </Proxy>
+{% if ubersmith_major_version == "cloud" %}
+      <Proxy fcgi://php:9001>
+          ProxySet timeout=300
+      </Proxy>
+{% endif %}
   </IfModule>
 
+{% if ubersmith_major_version == "cloud" %}
+  # Static Scribe docs
+  Alias /api/v3/docs /var/www/ubersmith_root/app/laravel/public/docs
+  <Directory /var/www/ubersmith_root/app/laravel/public/docs>
+      DirectoryIndex index.html
+      Require all granted
+  </Directory>
+{% endif %}
+
   <IfModule mod_rewrite.c>
-    RedirectMatch 404 ^/app/.*$
     RewriteEngine On
+
+{% if ubersmith_major_version == "cloud" %}
+    # MCP tool calls: API v3 requests sent by the MCP server, in the mcp-tools pool
+    RewriteCond %{HTTP:X-Ubersmith-Mcp} !^$
+    RewriteCond %{REQUEST_URI} ^/api/v3/
+    RewriteRule ^(.*)$ fcgi://php:9001${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+    # Anything else carrying the MCP header is not a tool call
+    RewriteCond %{HTTP:X-Ubersmith-Mcp} !^$
+    RewriteRule ^ - [R=404,L]
+
+    # MCP server (Laravel): the request that waits on its tool calls, in the default pool
+    RewriteRule ^/mcp/?$ fcgi://php:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+
+    # Skip static docs
+    RewriteRule ^/api/v3/docs(/.*)?$ - [L]
+
+    # Route /api/v3 to Laravel
+    RewriteCond %{REQUEST_URI} ^/api/v3
+    RewriteRule ^(.*)$ fcgi://php:9000${LARAVEL_PUBLIC_ROOT}/index.php [L,QSA,P]
+{% endif %}
+
+    RedirectMatch 404 ^/app(/|$)
 
     RewriteCond %{REQUEST_URI} \.js\.php$
     RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI} !-f
@@ -94,7 +227,6 @@
     RewriteRule ^/(.*\.(?:php|ico)(/.*)?)$ fcgi://{{ fcgi_host }}:9000%{DOCUMENT_ROOT}/$1 [L,QSA,P]
 
     SetEnv MOD_REWRITE true
-
   </IfModule>
 
 </VirtualHost>
@@ -157,6 +289,9 @@
 #   RemoteIPHeader X-Forwarded-For
 #   RemoteIPTrustedProxy 10.0.0.0/8
 # </IfModule>
+# (In cloud mode, Traefik is exactly that kind of reverse proxy -- see the
+# mod_remoteip block earlier in this vhost's :80 section, which is the one
+# that actually matters, since that's all Traefik ever proxies to.)
 
 SSLUseStapling On
 SSLStaplingCache "shmcb:logs/ssl_stapling(32768)"
