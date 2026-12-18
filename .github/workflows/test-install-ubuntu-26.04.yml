@@ -1,7 +1,7 @@
 ---
 name: Test Install (Ubuntu 26.04)
 
-on: [push]
+on: [push, workflow_dispatch]
 jobs:
   install:
     name: Install Ubersmith (Ubuntu 26.04)
